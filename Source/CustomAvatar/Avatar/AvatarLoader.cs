@@ -142,8 +142,6 @@ namespace CustomAvatar.Avatar
                 prefabObject.name = $"AvatarPrefab({avatarPrefab.descriptor.name})";
                 prefabObject.SetActive(false);
 
-                await ShaderRepair.FixShadersOnGameObjectAsync(prefabObject);
-
                 prefabObject.hideFlags &= ~HideFlags.DontUnloadUnusedAsset;
 
                 return avatarPrefab;

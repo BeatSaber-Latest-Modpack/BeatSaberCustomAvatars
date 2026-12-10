@@ -1,0 +1,7 @@
+<Project>
+  <!-- Modpack: BSMT (nicoco007.BeatSaberModdingTools.Tasks) appends its own +dev / +bs.<game> build metadata to
+       <Version>, which already carries +modpack.N; a second '+' is not valid SemVer. Keep only the first one. -->
+  <PropertyGroup>
+    <Version Condition="$(Version.IndexOf('+')) != $(Version.LastIndexOf('+'))">$(Version.Substring(0, $(Version.LastIndexOf('+'))))</Version>
+  </PropertyGroup>
+</Project>

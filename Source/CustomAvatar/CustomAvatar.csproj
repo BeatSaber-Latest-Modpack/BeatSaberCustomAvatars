@@ -25,7 +25,6 @@
     <Reference Include="HMLib" Publicize="True" />
     <Reference Include="HMRendering" />
     <Reference Include="HMUI" Publicize="True" />
-    <Reference Include="Interactable" />
     <Reference Include="IPA.Loader" />
     <Reference Include="Menu.CommonLib" />
     <Reference Include="Main" Publicize="True" />
