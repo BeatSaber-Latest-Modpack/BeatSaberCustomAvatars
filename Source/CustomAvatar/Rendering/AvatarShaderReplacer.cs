@@ -43,6 +43,8 @@ namespace CustomAvatar.Rendering
 
         private static readonly ShaderTagId kLightModeTagId = new("LightMode");
         private static readonly int kEmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int kMainTexId = Shader.PropertyToID("_MainTex");
+        private static readonly int kTexId = Shader.PropertyToID("_Tex");
 
         private readonly ILogger<AvatarShaderReplacer> _logger;
         private readonly AssetLoader _assetLoader;
@@ -126,9 +128,28 @@ namespace CustomAvatar.Rendering
             string[] keywords = material.shaderKeywords;
             int renderQueue = material.renderQueue;
 
+            // some avatar SDK versions of e.g. BeatSaber/Unlit Glow named the texture _MainTex while ours use _Tex
+            Texture mainTexture = null;
+            Vector2 mainTextureScale = Vector2.one;
+            Vector2 mainTextureOffset = Vector2.zero;
+
+            if (material.HasProperty(kMainTexId))
+            {
+                mainTexture = material.GetTexture(kMainTexId);
+                mainTextureScale = material.GetTextureScale(kMainTexId);
+                mainTextureOffset = material.GetTextureOffset(kMainTexId);
+            }
+
             material.shader = shader;
             material.shaderKeywords = keywords;
             material.renderQueue = renderQueue;
+
+            if (mainTexture != null && !material.HasProperty(kMainTexId) && material.HasProperty(kTexId) && material.GetTexture(kTexId) == null)
+            {
+                material.SetTexture(kTexId, mainTexture);
+                material.SetTextureScale(kTexId, mainTextureScale);
+                material.SetTextureOffset(kTexId, mainTextureOffset);
+            }
         }
 
         private void ApplyFallback(Material material)

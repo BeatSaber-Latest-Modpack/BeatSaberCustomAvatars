@@ -141,7 +141,10 @@ namespace CustomAvatar.Avatar
 
                 _avatarShaderReplacer.ReplaceShaders(prefabObject);
 
-                avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
+                using (WarningStackTraceSuppressor.Begin())
+                {
+                    avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
+                }
 
                 prefabObject.hideFlags |= HideFlags.DontUnloadUnusedAsset;
                 prefabObject.name = $"AvatarPrefab({avatarPrefab.descriptor.name})";
