@@ -22,6 +22,7 @@ using System.Threading.Tasks;
 using AssetBundleLoadingTools.Utilities;
 using CustomAvatar.Exceptions;
 using CustomAvatar.Logging;
+using CustomAvatar.Rendering;
 using CustomAvatar.Utilities;
 using IPA.Utilities;
 using IPA.Utilities.Async;
@@ -39,13 +40,15 @@ namespace CustomAvatar.Avatar
 
         private readonly ILogger<AvatarLoader> _logger;
         private readonly DiContainer _container;
+        private readonly AvatarShaderReplacer _avatarShaderReplacer;
 
         private readonly Dictionary<string, Task<AvatarPrefab>> _tasks = [];
 
-        private protected AvatarLoader(ILogger<AvatarLoader> logger, DiContainer container)
+        private protected AvatarLoader(ILogger<AvatarLoader> logger, DiContainer container, AvatarShaderReplacer avatarShaderReplacer)
         {
             _logger = logger;
             _container = container;
+            _avatarShaderReplacer = avatarShaderReplacer;
         }
 
         /// <summary>
@@ -135,6 +138,8 @@ namespace CustomAvatar.Avatar
                 {
                     throw new AvatarLoadException("Could not load asset from asset bundle");
                 }
+
+                _avatarShaderReplacer.ReplaceShaders(prefabObject);
 
                 avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
 

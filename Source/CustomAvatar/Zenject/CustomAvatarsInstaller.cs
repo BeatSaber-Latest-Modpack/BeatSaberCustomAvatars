@@ -85,6 +85,7 @@ namespace CustomAvatar.Zenject
 
             Container.Bind(typeof(AssetLoader), typeof(IDisposable)).FromInstance(_assetLoader);
 
+            Container.Bind<AvatarShaderReplacer>().AsSingle();
             Container.Bind<AvatarLoader>().AsSingle();
             Container.Bind<AvatarSpawner>().AsSingle();
             Container.Bind<ActiveCameraManager>().AsSingle();

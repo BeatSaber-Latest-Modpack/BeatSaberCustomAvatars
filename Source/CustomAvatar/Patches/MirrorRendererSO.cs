@@ -30,17 +30,25 @@ namespace CustomAvatar.Patches
             _settings = settings;
         }
 
-        [AffinityPatch(typeof(global::MirrorRendererSO), "CreateOrUpdateMirrorCamera")]
+        // Since 1.47.0 mirrors are rendered by a URP render feature (PlanarMirrorRenderPass) instead of a dedicated mirror camera.
+        // The layers it draws come from MirrorRendererSO.reflectLayers (masked with the current camera's culling mask).
+        [AffinityPatch(typeof(global::MirrorRendererSO), nameof(global::MirrorRendererSO.reflectLayers), AffinityMethodType.Getter)]
         [AffinityPostfix]
-        public void CreateOrUpdateMirrorCamera_Postfix(Camera ____mirrorCamera)
+        public void ReflectLayers_Postfix(ref LayerMask __result)
         {
+            // A mirror with no reflected layers is treated as disabled by the game; don't turn it on.
+            if (__result.value == 0)
+            {
+                return;
+            }
+
             if (_settings.showAvatarInMirrors)
             {
-                ____mirrorCamera.cullingMask |= AvatarLayers.kAllLayersMask;
+                __result.value |= AvatarLayers.kAllLayersMask;
             }
             else
             {
-                ____mirrorCamera.cullingMask &= ~AvatarLayers.kAllLayersMask;
+                __result.value &= ~AvatarLayers.kAllLayersMask;
             }
         }
     }

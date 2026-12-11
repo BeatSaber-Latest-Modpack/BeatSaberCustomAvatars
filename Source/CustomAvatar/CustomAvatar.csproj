@@ -36,6 +36,8 @@
     <Reference Include="SiraUtil" />
     <Reference Include="Unity.InputSystem" />
     <Reference Include="Unity.Mathematics" />
+    <Reference Include="Unity.RenderPipelines.Core.Runtime" />
+    <Reference Include="Unity.RenderPipelines.Universal.Runtime" />
     <Reference Include="Unity.TextMeshPro" />
     <Reference Include="Unity.XR.Hands" Publicize="True" />
     <Reference Include="Unity.XR.OpenXR" />
@@ -47,6 +49,7 @@
     <Reference Include="UnityEngine.ImageConversionModule" />
     <Reference Include="UnityEngine.IMGUIModule" />
     <Reference Include="UnityEngine.InputLegacyModule" />
+    <Reference Include="UnityEngine.ParticleSystemModule" />
     <Reference Include="UnityEngine.PhysicsModule" />
     <Reference Include="UnityEngine.SpatialTracking" Publicize="True" SkipOverridableMethods="False" />
     <Reference Include="UnityEngine.SubsystemsModule" />

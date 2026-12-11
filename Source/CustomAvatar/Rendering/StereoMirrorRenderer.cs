@@ -14,42 +14,65 @@
 //  You should have received a copy of the GNU Lesser General Public License
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using CustomAvatar.Avatar;
 using CustomAvatar.Configuration;
+using CustomAvatar.Logging;
+using CustomAvatar.Rendering.Cameras;
 using CustomAvatar.Utilities;
 using JetBrains.Annotations;
+using SiraUtil.Tools.FPFC;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 using Zenject;
 
 namespace CustomAvatar.Rendering
 {
-    // this class is based on the code available at http://wiki.unity3d.com/index.php/MirrorReflection4 and adapted for stereo rendering
+    // Planar mirror adapted from http://wiki.unity3d.com/index.php/MirrorReflection4 for stereo rendering and URP.
+    //
+    // The reflection is rendered from each eye of the active (HMD) camera through a frustum fitted to the mirror's corners
+    // rather than the eye's own frustum, and the shader projects it back onto the plane with the same view-projection
+    // matrix. What the mirror shows therefore only depends on where the eyes are, not where they look, and it stays put
+    // for every camera that sees the mirror (Camera2, smooth camera), not just the one it was rendered for.
+    //
+    // Beat Saber 1.47.0 runs on URP, where OnWillRenderObject and Camera.current no longer exist and material changes made
+    // inside RenderPipelineManager.beginCameraRendering are not picked up by that camera's draws. The reflection is rendered
+    // with Camera.Render() in Application.onBeforeRender (outside the render loop, after tracking has updated) and bound to
+    // the material right away.
     [RequireComponent(typeof(Renderer))]
     internal class StereoMirrorRenderer : MonoBehaviour
     {
         private const int kUserInterfaceLayer = 5;
         private const int kNonReflectedParticlesLayer = 19;
+        private const float kMinEyeDistance = 0.001f;
 
-        private static readonly Type[] kCameraComponentsToKeep = { typeof(Camera), typeof(BloomPrePass) };
+        // the mirror is rendered at most at this multiple of the eye's resolution, for when it fills more than the view
+        private const float kMaxRelativeResolution = 1.5f;
+
         private static readonly int kTexturePropertyId = Shader.PropertyToID("_ReflectionTex");
+        private static readonly int kMatrixLeftPropertyId = Shader.PropertyToID("_ReflectionMatrixLeft");
+        private static readonly int kMatrixRightPropertyId = Shader.PropertyToID("_ReflectionMatrixRight");
+        private static readonly int kStereoPropertyId = Shader.PropertyToID("_ReflectionStereo");
         private static readonly int[] kValidAntiAliasingValues = { 1, 2, 4, 8 };
-
-        private static readonly Rect kLeftRect = new(0f, 0f, 0.5f, 1f);
-        private static readonly Rect kRightRect = new(0.5f, 0f, 0.5f, 1f);
-        private static readonly Rect kFullRect = new(0f, 0f, 1f, 1f);
 
         private AssetLoader _assetLoader;
         private ActiveCameraManager _activeCameraManager;
         private Settings _settings;
+        private IFPFCSettings _fpfcSettings;
+        private ILogger<StereoMirrorRenderer> _logger;
+        private bool? _lastStereoEnabled;
 
         private Renderer _renderer;
+        private Bounds _localBounds;
+        private Material _material;
         private Camera _mirrorCamera;
+        private RenderTexture _renderTexture;
         private int _antiAliasing = 2;
-        private readonly Dictionary<Camera, RenderTexture> _renderTextures = new();
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private readonly Vector3[] _corners = new Vector3[4];
 
         public float renderScale { get; set; } = 1;
 
@@ -69,170 +92,298 @@ namespace CustomAvatar.Rendering
 
         [Inject]
         [UsedImplicitly]
-        private void Construct(AssetLoader assetLoader, ActiveCameraManager activeCameraManager, Settings settings)
+        private void Construct(ILogger<StereoMirrorRenderer> logger, AssetLoader assetLoader, ActiveCameraManager activeCameraManager, Settings settings, IFPFCSettings fpfcSettings)
         {
+            _logger = logger;
+            _fpfcSettings = fpfcSettings;
             _assetLoader = assetLoader;
             _activeCameraManager = activeCameraManager;
             _settings = settings;
         }
 
+        protected void OnEnable()
+        {
+            Application.onBeforeRender += OnBeforeRender;
+        }
+
         protected void Start()
         {
             _renderer = GetComponent<Renderer>();
-            _renderer.material = new Material(_assetLoader.stereoMirrorShader);
+            _localBounds = GetComponent<MeshFilter>().sharedMesh.bounds;
+            _material = new Material(_assetLoader.stereoMirrorShader);
+            _material.SetTexture(kTexturePropertyId, Texture2D.blackTexture);
+            _renderer.sharedMaterial = _material;
 
             CreateMirrorCamera();
         }
 
-        protected void Update()
+        protected void OnDisable()
         {
-            PrepareForNextFrame();
+            Application.onBeforeRender -= OnBeforeRender;
+
+            ReleaseRenderTexture();
         }
 
-        protected void OnWillRenderObject()
+        protected void OnDestroy()
         {
-            Vector3 position = transform.position;
-            Vector3 up = transform.up;
+            if (_mirrorCamera)
+            {
+                Destroy(_mirrorCamera.gameObject);
+            }
 
-            Texture mirrorTexture = GetMirrorTexture(position, up);
-
-            _renderer.material.SetTexture(kTexturePropertyId, mirrorTexture);
+            if (_material)
+            {
+                Destroy(_material);
+            }
         }
 
-        private void PrepareForNextFrame()
+        private void OnBeforeRender()
         {
-            foreach (RenderTexture texture in _renderTextures.Values)
+            if (!_mirrorCamera)
             {
-                RenderTexture.ReleaseTemporary(texture);
+                return;
             }
 
-            _renderTextures.Clear();
+            ReleaseRenderTexture();
+
+            CameraTracker current = _activeCameraManager.current;
+
+            if (renderScale > 0 && current != null && current.camera != null && current.camera.isActiveAndEnabled)
+            {
+                _renderTexture = RenderForCamera(current.camera);
+            }
+
+            _material.SetTexture(kTexturePropertyId, _renderTexture != null ? _renderTexture : Texture2D.blackTexture);
         }
 
-        private Texture GetMirrorTexture(Vector3 reflectionPlanePosition, Vector3 reflectionPlaneNormal)
+        private void ReleaseRenderTexture()
         {
-            Camera camera = Camera.current;
-
-            if (!camera || camera == _mirrorCamera || renderScale <= 0)
+            if (_renderTexture != null)
             {
-                return Texture2D.blackTexture;
+                RenderTexture.ReleaseTemporary(_renderTexture);
+                _renderTexture = null;
+            }
+        }
+
+        private bool IsVisibleFrom(Camera camera)
+        {
+            if ((camera.cullingMask & (1 << gameObject.layer)) == 0)
+            {
+                return false;
             }
 
-            if (!_settings.mirror.renderInExternalCameras && camera != _activeCameraManager.current.camera)
+            GeometryUtility.CalculateFrustumPlanes(camera.cullingMatrix, _frustumPlanes);
+            return GeometryUtility.TestPlanesAABB(_frustumPlanes, _renderer.bounds);
+        }
+
+        private RenderTexture RenderForCamera(Camera camera)
+        {
+            // other cameras (Camera2, smooth camera) show the reflection rendered for the active camera, so keep rendering
+            // it while the active camera looks away if they're allowed to show it
+            if (!_settings.mirror.renderInExternalCameras && !IsVisibleFrom(camera))
             {
-                return Texture2D.blackTexture;
+                return null;
             }
 
+            Vector3 planePosition = transform.position;
+            Vector3 planeNormal = transform.up;
+            Plane plane = new(planeNormal, planePosition);
+
+            // In FPFC the view is the desktop one, from the camera itself. XR can still be running then, but its eye poses come
+            // from the headset rather than the FPFC camera, and an eye offset would show as parallax on the desktop.
+            bool stereoEnabled = camera.stereoEnabled && !_fpfcSettings.Enabled && XRSettings.stereoRenderingMode != XRSettings.StereoRenderingMode.MultiPass;
+
+            if (_lastStereoEnabled != stereoEnabled)
+            {
+                _logger.LogInformation($"Rendering the mirror for '{camera.name}' in {(stereoEnabled ? "stereo" : "mono")}");
+                _lastStereoEnabled = stereoEnabled;
+            }
+
+            // eyes are placed from the camera's own transform (the center eye), so they always match where it is rendering from
             Transform cameraTransform = camera.transform;
-            cameraTransform.GetPositionAndRotation(out Vector3 cameraPosition, out Quaternion cameraRotation);
-            Plane plane = new(reflectionPlaneNormal, reflectionPlanePosition);
+            float halfSeparation = stereoEnabled ? camera.stereoSeparation * 0.5f : 0;
+            Vector3 leftEyePosition = cameraTransform.TransformPoint(new Vector3(-halfSeparation / cameraTransform.lossyScale.x, 0, 0));
+            Vector3 rightEyePosition = cameraTransform.TransformPoint(new Vector3(halfSeparation / cameraTransform.lossyScale.x, 0, 0));
 
-            // don't render if the camera is too close to the mirror to prevent errors
-            if (plane.GetDistanceToPoint(cameraPosition) <= Mathf.Epsilon || (camera.orthographic && Mathf.Abs(Vector3.Dot(camera.transform.forward, reflectionPlaneNormal)) <= Mathf.Epsilon))
+            // the reflection only exists in front of the mirror
+            if (plane.GetDistanceToPoint(leftEyePosition) <= kMinEyeDistance || plane.GetDistanceToPoint(rightEyePosition) <= kMinEyeDistance)
             {
-                return Texture2D.blackTexture;
+                return null;
             }
 
-            bool stereoEnabled = camera.stereoEnabled && XRSettings.stereoRenderingMode != XRSettings.StereoRenderingMode.MultiPass;
-            int renderWidth = Mathf.RoundToInt(camera.pixelWidth * renderScale);
-            int renderHeight = Mathf.RoundToInt(camera.pixelHeight * renderScale);
+            UpdateCorners();
 
-            if (!_renderTextures.TryGetValue(camera, out RenderTexture renderTexture))
+            Quaternion viewRotation = GetViewRotation(planeNormal);
+            Matrix4x4 reflectionMatrix = CalculateReflectionMatrix(Plane(planePosition, planeNormal));
+            float nearClipPlane = Mathf.Max(camera.nearClipPlane, 0.01f);
+
+            Matrix4x4 leftView = CalculateViewMatrix(leftEyePosition, viewRotation, reflectionMatrix);
+            Matrix4x4 leftProjection = CalculateMirrorProjection(leftView, nearClipPlane, camera.farClipPlane, out float frustumWidth, out float frustumHeight);
+            Matrix4x4 rightView = CalculateViewMatrix(rightEyePosition, viewRotation, reflectionMatrix);
+            Matrix4x4 rightProjection = CalculateMirrorProjection(rightView, nearClipPlane, camera.farClipPlane, out _, out _);
+
+            // match the eye's pixel density over the part of the view the mirror covers
+            int eyeHeight = stereoEnabled && XRSettings.eyeTextureHeight > 0 ? XRSettings.eyeTextureHeight : camera.pixelHeight;
+            float viewHeight = 2 * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            float relativeHeight = Mathf.Min(frustumHeight / viewHeight, kMaxRelativeResolution);
+            int maxWidth = stereoEnabled ? SystemInfo.maxTextureSize / 2 : SystemInfo.maxTextureSize;
+            int renderHeight = Mathf.Clamp(Mathf.RoundToInt(eyeHeight * relativeHeight * renderScale), 0, SystemInfo.maxTextureSize);
+            int renderWidth = Mathf.Clamp(Mathf.RoundToInt(renderHeight * frustumWidth / frustumHeight), 0, maxWidth);
+
+            if (renderWidth <= 0 || renderHeight <= 0)
             {
-                renderTexture = RenderTexture.GetTemporary(Mathf.Min(stereoEnabled ? renderWidth * 2 : renderWidth, SystemInfo.maxTextureSize), Mathf.Min(renderHeight, SystemInfo.maxTextureSize), 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, _antiAliasing);
-                _renderTextures[camera] = renderTexture;
+                return null;
             }
 
-            UpdateMirrorCamera(camera, renderTexture);
+            // MSAA is handled by URP's intermediate camera target, so the textures we sample/copy stay single-sampled.
+            RenderTexture renderTexture = RenderTexture.GetTemporary(stereoEnabled ? renderWidth * 2 : renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 1);
 
-            bool invertCulling = GL.invertCulling;
-            GL.invertCulling = !invertCulling;
+            UpdateMirrorCamera(camera);
 
             if (stereoEnabled)
             {
-                if (camera.stereoTargetEye is StereoTargetEyeMask.Both or StereoTargetEyeMask.Left)
-                {
-                    Vector3 targetPosition = camera.ViewportToWorldPoint(Vector3.zero, Camera.MonoOrStereoscopicEye.Left);
-                    Matrix4x4 stereoProjectionMatrix = camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Left);
+                // Both eyes go side by side in one texture. Each eye is rendered on its own and copied into its half,
+                // since a full-target clear in URP would wipe the other eye if we rendered into a viewport.
+                RenderTexture eyeTexture = RenderTexture.GetTemporary(renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 1);
 
-                    RenderMirror(targetPosition, cameraRotation, stereoProjectionMatrix, kLeftRect, reflectionPlanePosition, reflectionPlaneNormal);
-                }
+                RenderMirror(eyeTexture, leftEyePosition, viewRotation, leftView, leftProjection, planePosition, planeNormal);
+                Graphics.CopyTexture(eyeTexture, 0, 0, 0, 0, renderWidth, renderHeight, renderTexture, 0, 0, 0, 0);
 
-                if (camera.stereoTargetEye is StereoTargetEyeMask.Both or StereoTargetEyeMask.Right)
-                {
-                    Vector3 targetPosition = camera.ViewportToWorldPoint(Vector3.zero, Camera.MonoOrStereoscopicEye.Right);
-                    Matrix4x4 stereoProjectionMatrix = camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Right);
+                RenderMirror(eyeTexture, rightEyePosition, viewRotation, rightView, rightProjection, planePosition, planeNormal);
+                Graphics.CopyTexture(eyeTexture, 0, 0, 0, 0, renderWidth, renderHeight, renderTexture, 0, 0, renderWidth, 0);
 
-                    RenderMirror(targetPosition, cameraRotation, stereoProjectionMatrix, kRightRect, reflectionPlanePosition, reflectionPlaneNormal);
-                }
+                RenderTexture.ReleaseTemporary(eyeTexture);
             }
             else
             {
-                Vector3 targetPosition = camera.ViewportToWorldPoint(Vector3.zero, camera.stereoActiveEye);
-                RenderMirror(targetPosition, cameraRotation, camera.projectionMatrix, kFullRect, reflectionPlanePosition, reflectionPlaneNormal);
+                RenderMirror(renderTexture, leftEyePosition, viewRotation, leftView, leftProjection, planePosition, planeNormal);
             }
 
-            GL.invertCulling = invertCulling;
-            GL.Flush();
+            _mirrorCamera.targetTexture = null;
+
+            _material.SetMatrix(kMatrixLeftPropertyId, leftProjection * leftView);
+            _material.SetMatrix(kMatrixRightPropertyId, rightProjection * rightView);
+            _material.SetFloat(kStereoPropertyId, stereoEnabled ? 1 : 0);
 
             return renderTexture;
         }
 
-        private void RenderMirror(Vector3 cameraPosition, Quaternion cameraRotation, Matrix4x4 projectionMatrix, Rect screenRect, Vector3 reflectionPlanePosition, Vector3 reflectionPlaneNormal)
+        private void UpdateCorners()
         {
-            _mirrorCamera.rect = screenRect;
-            _mirrorCamera.projectionMatrix = projectionMatrix;
+            Vector3 min = _localBounds.min;
+            Vector3 max = _localBounds.max;
+            float y = _localBounds.center.y;
 
-            Matrix4x4 reflectionMatrix = CalculateReflectionMatrix(Plane(reflectionPlanePosition, reflectionPlaneNormal));
+            _corners[0] = transform.TransformPoint(new Vector3(min.x, y, min.z));
+            _corners[1] = transform.TransformPoint(new Vector3(max.x, y, min.z));
+            _corners[2] = transform.TransformPoint(new Vector3(max.x, y, max.z));
+            _corners[3] = transform.TransformPoint(new Vector3(min.x, y, max.z));
+        }
 
-            _mirrorCamera.ResetWorldToCameraMatrix();
-            _mirrorCamera.transform.SetPositionAndRotation(cameraPosition, cameraRotation);
-            _mirrorCamera.worldToCameraMatrix *= reflectionMatrix;
+        private Quaternion GetViewRotation(Vector3 planeNormal)
+        {
+            // look straight into the mirror, keeping world up as up where possible
+            Vector3 up = Vector3.ProjectOnPlane(Vector3.up, planeNormal);
 
-            Vector4 clipPlane = CameraSpacePlane(_mirrorCamera.worldToCameraMatrix, reflectionPlanePosition, reflectionPlaneNormal);
+            if (up.sqrMagnitude < 0.0001f)
+            {
+                up = transform.forward;
+            }
 
+            return Quaternion.LookRotation(-planeNormal, up);
+        }
+
+        private static Matrix4x4 CalculateViewMatrix(Vector3 eyePosition, Quaternion viewRotation, Matrix4x4 reflectionMatrix)
+        {
+            // Unity's camera space looks down -Z
+            return Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(eyePosition, viewRotation, Vector3.one).inverse * reflectionMatrix;
+        }
+
+        // off-axis projection whose near plane rectangle exactly covers the mirror as seen from the eye
+        private Matrix4x4 CalculateMirrorProjection(Matrix4x4 view, float near, float far, out float width, out float height)
+        {
+            float left = float.MaxValue;
+            float right = float.MinValue;
+            float bottom = float.MaxValue;
+            float top = float.MinValue;
+
+            foreach (Vector3 corner in _corners)
+            {
+                // points on the mirror aren't moved by the reflection, and they're all in front of the eye (-Z)
+                Vector3 viewPoint = view.MultiplyPoint3x4(corner);
+                float depth = Mathf.Max(-viewPoint.z, kMinEyeDistance);
+                float x = viewPoint.x / depth;
+                float y = viewPoint.y / depth;
+
+                left = Mathf.Min(left, x);
+                right = Mathf.Max(right, x);
+                bottom = Mathf.Min(bottom, y);
+                top = Mathf.Max(top, y);
+            }
+
+            width = right - left;
+            height = top - bottom;
+
+            return Matrix4x4.Frustum(left * near, right * near, bottom * near, top * near, near, far);
+        }
+
+        private void RenderMirror(RenderTexture target, Vector3 eyePosition, Quaternion viewRotation, Matrix4x4 view, Matrix4x4 projection, Vector3 planePosition, Vector3 planeNormal)
+        {
+            _mirrorCamera.targetTexture = target;
+            _mirrorCamera.rect = new Rect(0f, 0f, 1f, 1f);
+            _mirrorCamera.transform.SetPositionAndRotation(eyePosition, viewRotation);
+            _mirrorCamera.worldToCameraMatrix = view;
+            _mirrorCamera.projectionMatrix = projection;
+
+            // clip everything between the eye and the mirror
+            Vector4 clipPlane = CameraSpacePlane(view, planePosition, planeNormal);
             _mirrorCamera.projectionMatrix = _mirrorCamera.CalculateObliqueMatrix(clipPlane);
+
+            bool invertCulling = GL.invertCulling;
+            GL.invertCulling = !invertCulling;
             _mirrorCamera.Render();
+            GL.invertCulling = invertCulling;
         }
 
         private void CreateMirrorCamera()
         {
-            GameObject cameraGameObject = Instantiate(Camera.main.gameObject, transform);
-            cameraGameObject.name = "MirrorCamera";
+            // Build a bare camera instead of cloning the main camera: cloning runs the game's MainCamera.Awake (LIV etc.)
+            // and its components can't all be removed (e.g. TrackedPoseDriver is required by other components).
+            GameObject cameraGameObject = new("MirrorCamera");
+            cameraGameObject.SetActive(false);
+            cameraGameObject.transform.SetParent(transform, false);
 
-            foreach (Transform transform in cameraGameObject.transform)
-            {
-                Destroy(transform.gameObject);
-            }
-
-            foreach (Behaviour behaviour in cameraGameObject.GetComponents<Behaviour>())
-            {
-                if (!kCameraComponentsToKeep.Contains(behaviour.GetType()))
-                {
-                    Destroy(behaviour);
-                }
-            }
-
-            _mirrorCamera = cameraGameObject.GetComponent<Camera>();
-            _mirrorCamera.hideFlags = HideFlags.HideAndDontSave;
+            _mirrorCamera = cameraGameObject.AddComponent<Camera>();
             _mirrorCamera.enabled = false;
+
+            UniversalAdditionalCameraData cameraData = cameraGameObject.AddComponent<UniversalAdditionalCameraData>();
+            cameraData.renderPostProcessing = false;
+            cameraData.requiresColorTexture = false;
+            cameraData.requiresDepthTexture = false;
+            cameraData.allowXRRendering = false;
+
+            cameraGameObject.hideFlags = HideFlags.HideAndDontSave;
+            cameraGameObject.SetActive(true);
         }
 
-        private void UpdateMirrorCamera(Camera currentCamera, RenderTexture renderTexture)
+        private void UpdateMirrorCamera(Camera currentCamera)
         {
             _mirrorCamera.CopyFrom(currentCamera);
-            _mirrorCamera.targetTexture = renderTexture;
+            _mirrorCamera.enabled = false;
+            _mirrorCamera.allowMSAA = _antiAliasing > 1;
+            _mirrorCamera.allowHDR = false;
             _mirrorCamera.depthTextureMode = DepthTextureMode.None;
-            _mirrorCamera.clearFlags = CameraClearFlags.Color;
+            _mirrorCamera.clearFlags = CameraClearFlags.SolidColor;
+            _mirrorCamera.backgroundColor = Color.black;
             _mirrorCamera.cullingMask = (_mirrorCamera.cullingMask | AvatarLayers.kAllLayersMask) & ~(1 << kUserInterfaceLayer) & ~(1 << kNonReflectedParticlesLayer);
         }
 
-        private Vector4 Plane(Vector3 pos, Vector3 normal)
+        private static Vector4 Plane(Vector3 pos, Vector3 normal)
         {
             return new Vector4(normal.x, normal.y, normal.z, -Vector3.Dot(pos, normal));
         }
 
-        private Vector4 CameraSpacePlane(Matrix4x4 worldToCameraMatrix, Vector3 pos, Vector3 normal)
+        private static Vector4 CameraSpacePlane(Matrix4x4 worldToCameraMatrix, Vector3 pos, Vector3 normal)
         {
             Vector3 pos2 = worldToCameraMatrix.MultiplyPoint(pos);
             Vector3 normalized = worldToCameraMatrix.MultiplyVector(normal).normalized;
@@ -240,7 +391,7 @@ namespace CustomAvatar.Rendering
             return Plane(pos2, normalized);
         }
 
-        private Matrix4x4 CalculateReflectionMatrix(Vector4 plane)
+        private static Matrix4x4 CalculateReflectionMatrix(Vector4 plane)
         {
             Matrix4x4 identity = Matrix4x4.identity;
 

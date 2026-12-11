@@ -47,9 +47,11 @@ namespace CustomAvatar.Rendering
             from.GetComponentsInChildren(true, _from);
             to.GetComponentsInChildren(true, _to);
 
+            // The copy goes on the regular avatar layer: CameraUtils treats the mirror layer (7) as headset-only, so Camera2
+            // and other desktop cameras never showed it. It only exists in the Custom Avatars menu, so every camera may see it.
             for (int i = 0; i < _to.Count; i++)
             {
-                _to[i].gameObject.layer = AvatarLayers.kMirror;
+                _to[i].gameObject.layer = AvatarLayers.kAlwaysVisible;
             }
 
             gameObject.SetActive(true);

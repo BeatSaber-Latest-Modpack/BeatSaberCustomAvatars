@@ -15,7 +15,9 @@
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using CustomAvatar.Logging;
@@ -48,6 +50,13 @@ namespace CustomAvatar.Utilities
 
         internal SpriteAtlas uiSpriteAtlas { get; private set; }
 
+        /// <summary>
+        /// Avatar SDK shaders rebuilt with Beat Saber's Unity version, by shader name.
+        /// </summary>
+        internal IReadOnlyDictionary<string, Shader> avatarShaders { get; private set; } = new Dictionary<string, Shader>();
+
+        internal Shader legacyFallbackShader { get; private set; }
+
         public void Dispose()
         {
             Object.Destroy(fakeMirror);
@@ -56,6 +65,12 @@ namespace CustomAvatar.Utilities
             Object.Destroy(stereoMirrorShader);
             Object.Destroy(unlitShader);
             Object.Destroy(uiSpriteAtlas);
+            Object.Destroy(legacyFallbackShader);
+
+            foreach (Shader shader in avatarShaders.Values)
+            {
+                Object.Destroy(shader);
+            }
         }
 
         internal async Task LoadAssetsAsync()
@@ -87,6 +102,14 @@ namespace CustomAvatar.Utilities
                 stereoMirrorShader = assetBundle.LoadAsset<Shader>("Assets/Shaders/StereoRender.shader");
                 unlitShader = assetBundle.LoadAsset<Shader>("Assets/Shaders/UnlitOverlay.shader");
                 uiSpriteAtlas = assetBundle.LoadAsset<SpriteAtlas>("Assets/Sprites/UI.spriteatlasv2");
+                legacyFallbackShader = assetBundle.LoadAsset<Shader>("Assets/Shaders/LegacyFallback.shader");
+                avatarShaders = assetBundle.GetAllAssetNames()
+                    .Where(n => n.StartsWith("assets/shaders/avatar/", StringComparison.OrdinalIgnoreCase))
+                    .Select(n => assetBundle.LoadAsset<Shader>(n))
+                    .Where(s => s != null)
+                    .ToDictionary(s => s.name);
+
+                _logger.LogTrace($"Loaded {avatarShaders.Count} avatar shaders: {string.Join(", ", avatarShaders.Keys)}");
             }
             finally
             {

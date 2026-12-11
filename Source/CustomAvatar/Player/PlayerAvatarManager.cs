@@ -42,6 +42,9 @@ namespace CustomAvatar.Player
     {
         public static readonly string kCustomAvatarsPath = Path.Join(UnityGame.InstallPath, "CustomAvatars");
 
+        // multiplier read by every shader Custom Avatars swaps onto avatar materials (see Unity/CustomAvatar/Assets/Shaders)
+        private static readonly int kBrightnessPropertyId = Shader.PropertyToID("_CustomAvatarsBrightness");
+
         /// <summary>
         /// Delegate for <see cref="avatarLoading"/>.
         /// </summary>
@@ -127,6 +130,20 @@ namespace CustomAvatar.Player
                 }
 
                 UpdateFirstPersonVisibility();
+            }
+        }
+
+        internal float avatarBrightness
+        {
+            get => currentAvatarSettings?.brightness ?? 1;
+            set
+            {
+                if (currentAvatarSettings != null)
+                {
+                    currentAvatarSettings.brightness = value;
+                }
+
+                UpdateBrightness();
             }
         }
 
@@ -350,8 +367,42 @@ namespace CustomAvatar.Player
 
             ResizeCurrentAvatar();
             UpdateFirstPersonVisibility();
+            UpdateBrightness();
 
             avatarChanged?.Invoke(currentlySpawnedAvatar);
+        }
+
+        // The materials belong to the loaded avatar file and are shared by everything showing it (e.g. the fake mirror),
+        // which matches the setting being stored per avatar file.
+        private void UpdateBrightness()
+        {
+            if (currentlySpawnedAvatar == null)
+            {
+                return;
+            }
+
+            float brightness = avatarBrightness;
+
+            foreach (Renderer renderer in currentlySpawnedAvatar.GetComponentsInChildren<Renderer>(true))
+            {
+                foreach (Material material in renderer.sharedMaterials)
+                {
+                    SetBrightness(material, brightness);
+                }
+
+                if (renderer is ParticleSystemRenderer particleSystemRenderer)
+                {
+                    SetBrightness(particleSystemRenderer.trailMaterial, brightness);
+                }
+            }
+        }
+
+        private static void SetBrightness(Material material, float brightness)
+        {
+            if (material != null && material.HasProperty(kBrightnessPropertyId))
+            {
+                material.SetFloat(kBrightnessPropertyId, brightness);
+            }
         }
 
         internal async Task SwitchToNextAvatarAsync()

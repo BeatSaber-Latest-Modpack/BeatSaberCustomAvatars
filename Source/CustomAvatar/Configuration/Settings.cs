@@ -81,6 +81,11 @@ namespace CustomAvatar.Configuration
         public class AvatarSpecificSettings
         {
             public bool ignoreExclusions { get; set; } = false;
+
+            /// <summary>
+            /// Multiplies the avatar's colours (not its glow/bloom). Only affects materials using the shaders Custom Avatars provides.
+            /// </summary>
+            public float brightness { get; set; } = 1;
         }
 
         public AvatarSpecificSettings GetAvatarSettings(string fileName)

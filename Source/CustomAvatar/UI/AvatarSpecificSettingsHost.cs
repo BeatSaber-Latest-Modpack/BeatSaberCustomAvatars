@@ -52,6 +52,18 @@ namespace CustomAvatar.UI
             }
         }
 
+        protected float brightness
+        {
+            get => _avatarManager.avatarBrightness;
+            set
+            {
+                _avatarManager.avatarBrightness = value;
+                NotifyPropertyChanged();
+            }
+        }
+
+        protected string PercentFormatter(float value) => $"{value * 100:0}%";
+
         public override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             _avatarManager.avatarLoading += OnAvatarLoading;
@@ -71,6 +83,7 @@ namespace CustomAvatar.UI
             isLoaderActive = true;
 
             NotifyPropertyChanged(nameof(ignoreExclusions));
+            NotifyPropertyChanged(nameof(brightness));
             NotifyPropertyChanged(nameof(areCurrentAvatarSettingsLoaded));
         }
 
@@ -79,6 +92,7 @@ namespace CustomAvatar.UI
             isLoaderActive = false;
 
             NotifyPropertyChanged(nameof(ignoreExclusions));
+            NotifyPropertyChanged(nameof(brightness));
             NotifyPropertyChanged(nameof(areCurrentAvatarSettingsLoaded));
         }
     }
