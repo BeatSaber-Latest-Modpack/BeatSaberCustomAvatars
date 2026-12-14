@@ -96,6 +96,9 @@ namespace CustomAvatar.Avatar
             AssetBundle assetBundle = null;
             AvatarPrefab avatarPrefab = null;
 
+            // also unloads the textures, meshes, etc. of previous avatars some time after this one is loaded
+            using IDisposable load = await AssetCleanup.BeginLoadAsync();
+
             try
             {
                 // Also converts the shaders of old avatars, so they work in the current game
@@ -138,12 +141,13 @@ namespace CustomAvatar.Avatar
                     throw new AvatarLoadException("Could not load asset from asset bundle");
                 }
 
+                prefabObject.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+
                 // Avatars are built with old Unity versions, so their shaders often don't work on Beat Saber's Unity 6/URP renderer
                 await ShaderRepair.FixShadersOnGameObjectAsync(prefabObject, new ShaderRepairOptions { Name = Path.GetFileName(fullPath) });
 
                 avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
 
-                prefabObject.hideFlags |= HideFlags.DontUnloadUnusedAsset;
                 prefabObject.name = $"AvatarPrefab({avatarPrefab.descriptor.name})";
                 prefabObject.SetActive(false);
 

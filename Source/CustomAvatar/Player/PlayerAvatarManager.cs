@@ -272,7 +272,7 @@ namespace CustomAvatar.Player
             {
                 if (currentlySpawnedAvatar.prefab != null)
                 {
-                    Destroy(currentlySpawnedAvatar.prefab);
+                    Destroy(currentlySpawnedAvatar.prefab.gameObject);
                 }
 
                 Destroy(currentlySpawnedAvatar.gameObject);
@@ -286,6 +286,7 @@ namespace CustomAvatar.Player
                 avatarLoading?.Invoke(null, null);
                 currentAvatarFileName = null;
                 SwitchToAvatar(null, null);
+                AssetBundleLoadingTools.Utilities.AssetCleanup.Schedule();
                 return;
             }
 
