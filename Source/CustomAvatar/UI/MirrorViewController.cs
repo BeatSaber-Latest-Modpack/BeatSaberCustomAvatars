@@ -187,6 +187,7 @@ namespace CustomAvatar.UI
             _avatarManager.avatarLoadFailed -= OnAvatarLoadFailed;
 
             _settings.mirror.useFakeMirrorBeta.changed -= OnUseFakeMirrorChanged;
+            _settings.playerEyeHeight.changed -= OnEyeHeightChanged;
 
             _trackingRig.isCalibratingChanged -= OnIsCalibratingChanged;
         }
