@@ -46,9 +46,9 @@ namespace CustomAvatar.Replays
 
             Camera camera = replayerCore.GetComponentInChildren<Camera>(true);
 
+            // BeatLeader doesn't create its camera when Camera2 shows the replay
             if (camera == null)
             {
-                _logger.LogError("Failed to find camera");
                 return;
             }
 
