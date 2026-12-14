@@ -111,8 +111,13 @@ namespace CustomAvatar.Rendering.Cameras
             UpdateSmoothCamera();
         }
 
-        private void UpdateSmoothCamera()
+        internal void UpdateSmoothCamera()
         {
+            if (_logger == null)
+            {
+                return;
+            }
+
             _logger.LogInformation($"Setting avatar culling mask and near clip plane on '{_camera.name}'");
 
             if (!_settings.showAvatarInSmoothCamera)
