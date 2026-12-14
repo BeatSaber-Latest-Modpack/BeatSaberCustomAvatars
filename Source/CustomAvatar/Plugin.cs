@@ -45,7 +45,14 @@ namespace CustomAvatar
 
             zenjector.Mutate<MainCamera, MainCameraTracker>();
             zenjector.Mutate<SmoothCamera, Rendering.Cameras.SmoothCamera>();
-            zenjector.Mutate<BloomFogEnvironment, EnvironmentObject>();
+            zenjector.Mutate<BloomFogEnvironment>((ctx, inst) =>
+            {
+                // The environments of levels also have one, but those are handled by GameEnvironmentObjectManager since it's possible to only move the player's place
+                if (inst is BloomFogEnvironment environment && (environment.transform.parent != null || environment.name != "Environment"))
+                {
+                    ctx.Container.QueueForInject(environment.gameObject.AddComponent<EnvironmentObject>());
+                }
+            });
             zenjector.Mutate<MenuEnvironmentManager, EnvironmentObject>();
             zenjector.Mutate<MultiplayerLocalActivePlayerFacade>((ctx, inst) =>
             {
