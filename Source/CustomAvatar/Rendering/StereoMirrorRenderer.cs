@@ -25,6 +25,7 @@ using CustomAvatar.Utilities;
 using JetBrains.Annotations;
 using SiraUtil.Tools.FPFC;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 using Zenject;
@@ -104,6 +105,8 @@ namespace CustomAvatar.Rendering
         protected void OnEnable()
         {
             Application.onBeforeRender += OnBeforeRender;
+            RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+            RenderPipelineManager.endCameraRendering += OnEndCameraRendering;
         }
 
         protected void Start()
@@ -120,6 +123,13 @@ namespace CustomAvatar.Rendering
         protected void OnDisable()
         {
             Application.onBeforeRender -= OnBeforeRender;
+            RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
+
+            if (_renderer)
+            {
+                _renderer.forceRenderingOff = false;
+            }
 
             ReleaseRenderTexture();
         }
@@ -154,6 +164,26 @@ namespace CustomAvatar.Rendering
             }
 
             _material.SetTexture(kTexturePropertyId, _renderTexture != null ? _renderTexture : Texture2D.blackTexture);
+        }
+
+        // The reflection is shared by all cameras, so hide the mirror itself from those that shouldn't show it
+        private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
+        {
+            if (!_renderer || _settings.mirror.renderInExternalCameras)
+            {
+                return;
+            }
+
+            CameraTracker current = _activeCameraManager.current;
+            _renderer.forceRenderingOff = current != null && camera != current.camera;
+        }
+
+        private void OnEndCameraRendering(ScriptableRenderContext context, Camera camera)
+        {
+            if (_renderer)
+            {
+                _renderer.forceRenderingOff = false;
+            }
         }
 
         private void ReleaseRenderTexture()
