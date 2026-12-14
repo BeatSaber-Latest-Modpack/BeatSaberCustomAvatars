@@ -265,8 +265,8 @@ namespace CustomAvatar.Rendering
                 return null;
             }
 
-            // MSAA is handled by URP's intermediate camera target, so the textures we sample/copy stay single-sampled.
-            RenderTexture renderTexture = RenderTexture.GetTemporary(stereoEnabled ? renderWidth * 2 : renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 1);
+            // URP takes the number of samples from the texture a camera renders to, if anti aliasing is also on in the game's settings
+            RenderTexture renderTexture = RenderTexture.GetTemporary(stereoEnabled ? renderWidth * 2 : renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, stereoEnabled ? 1 : _antiAliasing);
 
             UpdateMirrorCamera(camera);
 
@@ -274,13 +274,21 @@ namespace CustomAvatar.Rendering
             {
                 // Both eyes go side by side in one texture. Each eye is rendered on its own and copied into its half,
                 // since a full-target clear in URP would wipe the other eye if we rendered into a viewport.
-                RenderTexture eyeTexture = RenderTexture.GetTemporary(renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 1);
+                RenderTexture eyeTexture = RenderTexture.GetTemporary(renderWidth, renderHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, _antiAliasing);
+
+                // Textures with a different number of samples can't be copied to each other, so it has to be resolved first
+                RenderTexture resolvedTexture = _antiAliasing > 1 ? RenderTexture.GetTemporary(renderWidth, renderHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 1) : eyeTexture;
 
                 RenderMirror(eyeTexture, leftEyePosition, viewRotation, leftView, leftProjection, planePosition, planeNormal);
-                Graphics.CopyTexture(eyeTexture, 0, 0, 0, 0, renderWidth, renderHeight, renderTexture, 0, 0, 0, 0);
+                CopyEye(eyeTexture, resolvedTexture, renderTexture, 0);
 
                 RenderMirror(eyeTexture, rightEyePosition, viewRotation, rightView, rightProjection, planePosition, planeNormal);
-                Graphics.CopyTexture(eyeTexture, 0, 0, 0, 0, renderWidth, renderHeight, renderTexture, 0, 0, renderWidth, 0);
+                CopyEye(eyeTexture, resolvedTexture, renderTexture, renderWidth);
+
+                if (resolvedTexture != eyeTexture)
+                {
+                    RenderTexture.ReleaseTemporary(resolvedTexture);
+                }
 
                 RenderTexture.ReleaseTemporary(eyeTexture);
             }
@@ -296,6 +304,16 @@ namespace CustomAvatar.Rendering
             _material.SetFloat(kStereoPropertyId, stereoEnabled ? 1 : 0);
 
             return renderTexture;
+        }
+
+        private static void CopyEye(RenderTexture eyeTexture, RenderTexture resolvedTexture, RenderTexture target, int x)
+        {
+            if (resolvedTexture != eyeTexture)
+            {
+                eyeTexture.ResolveAntiAliasedSurface(resolvedTexture);
+            }
+
+            Graphics.CopyTexture(resolvedTexture, 0, 0, 0, 0, eyeTexture.width, eyeTexture.height, target, 0, 0, x, 0);
         }
 
         private void UpdateCorners()
