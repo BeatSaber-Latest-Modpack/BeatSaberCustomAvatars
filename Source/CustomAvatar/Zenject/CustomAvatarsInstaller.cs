@@ -26,7 +26,6 @@ using CustomAvatar.Tracking.OpenVR;
 using CustomAvatar.Tracking.UnityXR;
 using CustomAvatar.Utilities;
 using Hive.Versioning;
-using SiraUtil.Affinity;
 using UnityEngine.XR;
 using Valve.VR;
 using Zenject;
@@ -54,6 +53,7 @@ namespace CustomAvatar.Zenject
             Container.Bind<CalibrationData>().FromInstance(_calibrationDataLoader.calibrationData);
             Container.Bind<IDisposable>().To<SettingsLoader>().FromInstance(_settingsLoader);
             Container.Bind<Settings>().FromInstance(_settingsLoader.settings);
+            Patches.MirrorRendererSO.settings = _settingsLoader.settings;
 
             if (XRSettings.loadedDeviceName.IndexOf("OpenXR", StringComparison.OrdinalIgnoreCase) >= 0 || XRSettings.loadedDeviceName.IndexOf("OpenVR", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -95,8 +95,6 @@ namespace CustomAvatar.Zenject
 
             // helper classes
             Container.Bind<MirrorHelper>().AsTransient();
-
-            Container.Bind(typeof(IAffinity)).To<Patches.MirrorRendererSO>().AsSingle();
         }
 
         protected override Task LoadResourcesBeforeInstallAsync(IInstallerRegistry registry, DiContainer container)
