@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <Version Condition="$(Version.IndexOf('+')) != $(Version.LastIndexOf('+'))">$(Version.Substring(0, $(Version.LastIndexOf('+'))))</Version>
+  </PropertyGroup>
+</Project>
