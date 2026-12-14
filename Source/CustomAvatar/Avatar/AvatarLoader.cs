@@ -146,7 +146,10 @@ namespace CustomAvatar.Avatar
                 // Avatars are built with old Unity versions, so their shaders often don't work on Beat Saber's Unity 6/URP renderer
                 await ShaderRepair.FixShadersOnGameObjectAsync(prefabObject, new ShaderRepairOptions { Name = Path.GetFileName(fullPath) });
 
-                avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
+                using (WarningStackTraceSuppressor.Begin())
+                {
+                    avatarPrefab = _container.InstantiateComponent<AvatarPrefab>(prefabObject);
+                }
 
                 prefabObject.name = $"AvatarPrefab({avatarPrefab.descriptor.name})";
                 prefabObject.SetActive(false);

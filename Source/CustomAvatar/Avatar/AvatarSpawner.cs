@@ -19,6 +19,7 @@ using System.Collections.Generic;
 using System.Linq;
 using CustomAvatar.Logging;
 using CustomAvatar.Tracking;
+using CustomAvatar.Utilities;
 using UnityEngine;
 using Zenject;
 using Object = UnityEngine.Object;
@@ -83,7 +84,13 @@ namespace CustomAvatar.Avatar
                 _logger.LogInformation($"Spawning avatar '{avatar.descriptor.name}'");
             }
 
-            GameObject avatarInstance = Object.Instantiate(avatar, parent, false).gameObject;
+            GameObject avatarInstance;
+
+            using (WarningStackTraceSuppressor.Begin())
+            {
+                avatarInstance = Object.Instantiate(avatar, parent, false).gameObject;
+            }
+
             Object.DestroyImmediate(avatarInstance.GetComponent<AvatarPrefab>());
 
             DiContainer subContainer = new(_container);
