@@ -109,9 +109,6 @@ namespace CustomAvatar.Avatar
             }
 
             _defaultRootPose = new Pose(vrikManager.references_root.localPosition, vrikManager.references_root.localRotation);
-
-            solver.OnPreUpdate += OnPreUpdate;
-            solver.OnPostUpdate += OnPostUpdate;
         }
 
         protected void OnEnable()
@@ -120,6 +117,9 @@ namespace CustomAvatar.Avatar
             {
                 dynamicBone.OnEnable();
             }
+
+            solver.OnPreUpdate += OnPreUpdate;
+            solver.OnPostUpdate += OnPostUpdate;
 
             _input.inputChanged += OnInputChanged;
             OnInputChanged();
