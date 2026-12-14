@@ -22,8 +22,8 @@ using CustomAvatar.Utilities;
 using JetBrains.Annotations;
 using SiraUtil.Tools.FPFC;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SpatialTracking;
-using UnityEngine.XR;
 using Zenject;
 
 namespace CustomAvatar.Rendering.Cameras
@@ -34,6 +34,9 @@ namespace CustomAvatar.Rendering.Cameras
         private Settings _settings;
         private ActiveCameraManager _activeCameraManager;
         private TrackedPoseDriver _trackedPoseDriver;
+        private Pose _flippedOrigin = Pose.identity;
+        private Pose _unflippedPose;
+        private bool _isFlipped;
 
         internal Camera camera { get; private set; }
 
@@ -99,6 +102,17 @@ namespace CustomAvatar.Rendering.Cameras
             {
                 beatSaberUtilities.focusChanged -= OnFocusChanged;
                 beatSaberUtilities.focusChanged += OnFocusChanged;
+
+                // the camera can be enabled while the focus is already lost (e.g. a song starting)
+                if (!beatSaberUtilities.hasFocus)
+                {
+                    UpdateFlippedOrigin();
+                }
+
+                RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+                RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+                RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
+                RenderPipelineManager.endCameraRendering += OnEndCameraRendering;
             }
 
             _activeCameraManager?.Add(this);
@@ -106,31 +120,40 @@ namespace CustomAvatar.Rendering.Cameras
             UpdateCameraMask();
         }
 
-        protected virtual void OnPreCull()
+        /// <summary>
+        /// Called right before this camera is culled and rendered.
+        /// </summary>
+        protected virtual void OnBeginRendering()
         {
-            if (_settings.hmdCameraBehaviour == HmdCameraBehaviour.HmdOnly && !beatSaberUtilities.hasFocus)
+            if (_settings.hmdCameraBehaviour != HmdCameraBehaviour.HmdOnly || beatSaberUtilities.hasFocus)
             {
-                _trackedPoseDriver.UseRelativeTransform = true;
-                _trackedPoseDriver.PerformUpdate();
-
-                if (camera.stereoEnabled && XRSettings.stereoRenderingMode == XRSettings.StereoRenderingMode.MultiPass)
-                {
-                    camera.transform.position = camera.ViewportToWorldPoint(Vector3.zero, camera.stereoActiveEye);
-                }
-
-                camera.ResetWorldToCameraMatrix();
-                camera.cullingMask |= AvatarLayers.kOnlyInThirdPersonMask;
+                return;
             }
+
+            // Only move the camera while it's rendering so everything that follows it (e.g. smooth camera) stays where it is.
+            // URP reads the eyes' poses again after this event so moving the transform is enough for the HMD.
+            transform.GetLocalPositionAndRotation(out Vector3 position, out Quaternion rotation);
+            _unflippedPose = new Pose(position, rotation);
+            _isFlipped = true;
+
+            Pose flippedPose = _unflippedPose.GetTransformedBy(_flippedOrigin);
+            transform.SetLocalPositionAndRotation(flippedPose.position, flippedPose.rotation);
+            camera.cullingMask |= AvatarLayers.kOnlyInThirdPersonMask;
         }
 
-        protected virtual void OnPostRender()
+        /// <summary>
+        /// Called right after this camera was rendered.
+        /// </summary>
+        protected virtual void OnEndRendering()
         {
-            if (_settings.hmdCameraBehaviour == HmdCameraBehaviour.HmdOnly && !beatSaberUtilities.hasFocus)
+            if (!_isFlipped)
             {
-                // the VR camera seems to always be rendered last so we don't need to re-update the camera pose/matrix
-                _trackedPoseDriver.UseRelativeTransform = false;
-                UpdateCameraMask();
+                return;
             }
+
+            _isFlipped = false;
+            transform.SetLocalPositionAndRotation(_unflippedPose.position, _unflippedPose.rotation);
+            UpdateCameraMask();
         }
 
         protected virtual void Start()
@@ -147,6 +170,9 @@ namespace CustomAvatar.Rendering.Cameras
 
         protected virtual void OnDisable()
         {
+            RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
+
             if (_settings != null)
             {
                 _settings.cameraNearClipPlane.changed -= OnCameraNearClipPlaneChanged;
@@ -183,14 +209,47 @@ namespace CustomAvatar.Rendering.Cameras
 
         private void OnFocusChanged(bool hasFocus)
         {
-            Quaternion rotation = Quaternion.Euler(0, 180, 0);
-
-            _trackedPoseDriver.originPose = hasFocus ? Pose.identity : new Pose(
-                Vector3.ProjectOnPlane(rotation * -transform.localPosition * 2, Vector3.up) + Vector3.ProjectOnPlane(transform.localRotation * Vector3.forward, Vector3.up).normalized,
-                rotation);
-            _trackedPoseDriver.UseRelativeTransform = _settings.hmdCameraBehaviour == HmdCameraBehaviour.AllCameras;
-
+            UpdateFlippedOrigin();
             UpdateCameraMask();
+        }
+
+        private void UpdateFlippedOrigin()
+        {
+            if (beatSaberUtilities.hasFocus)
+            {
+                _flippedOrigin = Pose.identity;
+            }
+            else if (_flippedOrigin == Pose.identity) // losing both input and VR focus raises two events, and the camera may be flipped already by the second
+            {
+                Quaternion rotation = Quaternion.Euler(0, 180, 0);
+
+                _flippedOrigin = new Pose(
+                    Vector3.ProjectOnPlane(rotation * -transform.localPosition * 2, Vector3.up) + Vector3.ProjectOnPlane(transform.localRotation * Vector3.forward, Vector3.up).normalized,
+                    rotation);
+            }
+
+            if (_trackedPoseDriver != null)
+            {
+                _trackedPoseDriver.originPose = _flippedOrigin;
+                _trackedPoseDriver.UseRelativeTransform = _settings.hmdCameraBehaviour == HmdCameraBehaviour.AllCameras;
+            }
+        }
+
+        // OnPreCull and OnPostRender aren't called by scriptable render pipelines
+        private void OnBeginCameraRendering(ScriptableRenderContext context, Camera renderingCamera)
+        {
+            if (renderingCamera == camera)
+            {
+                OnBeginRendering();
+            }
+        }
+
+        private void OnEndCameraRendering(ScriptableRenderContext context, Camera renderingCamera)
+        {
+            if (renderingCamera == camera)
+            {
+                OnEndRendering();
+            }
         }
 
         private void OnCameraNearClipPlaneChanged(float value)

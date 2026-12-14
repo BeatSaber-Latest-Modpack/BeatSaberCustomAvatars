@@ -32,15 +32,15 @@ namespace CustomAvatar.Rendering.Cameras
             this.origin = origin;
         }
 
-        protected override void OnPreCull()
+        protected override void OnBeginRendering()
         {
-            base.OnPreCull();
+            base.OnBeginRendering();
             _playerAvatarManager.UpdateFirstPersonVisibility();
         }
 
-        protected override void OnPostRender()
+        protected override void OnEndRendering()
         {
-            base.OnPostRender();
+            base.OnEndRendering();
             _playerAvatarManager.HideAvatar();
         }
 
