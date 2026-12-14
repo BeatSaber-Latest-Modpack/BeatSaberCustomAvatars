@@ -11,6 +11,9 @@
 
 		Pass
 		{
+            // URP only draws one untagged pass per shader, so both passes are tagged explicitly
+            Tags { "LightMode"="SRPDefaultUnlit" }
+
             Blend SrcAlpha OneMinusSrcAlpha
             ColorMask RGB
             Lighting Off
@@ -74,6 +77,8 @@
 
 		// this pass takes care of dealing with glow (alpha channel)
         Pass {
+            Tags { "LightMode"="UniversalForward" }
+
             ZWrite Off
             ColorMask A
             Lighting Off
