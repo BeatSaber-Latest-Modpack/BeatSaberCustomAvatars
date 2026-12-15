@@ -17,6 +17,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using BeatSaberMarkupLanguage.Attributes;
@@ -60,9 +61,16 @@ namespace CustomAvatar.UI
 #pragma warning disable CS0649, IDE0044
         [UIComponent("avatar-list")]
         private CustomCellListTableData _tableData;
+
+        [UIComponent("search-input")]
+        private InputFieldView _searchInput;
 #pragma warning restore CS0649, IDE0044
 
         protected List<AvatarListItem> avatars { get; } = new();
+
+        // the avatars shown in the list, in order; a subset of avatars while searching
+        private readonly List<AvatarListItem> _visibleAvatars = new();
+        private string _searchText = string.Empty;
 
         protected Sprite reloadSprite { get; set; }
 
@@ -119,8 +127,12 @@ namespace CustomAvatar.UI
                 _logger.LogError(ex);
             }
 
-            await ReloadAvatars();
-            UpdateSelectedRow();
+            Task reloadTask = ReloadAvatars();
+
+            // the list is already filled at this point, only the details of new avatars are still loading
+            _tableView.ScrollToCellWithIdx(Mathf.Max(0, GetCurrentAvatarRow()), TableView.ScrollPositionType.Center, false);
+
+            await reloadTask;
         }
 
         protected override void DidDeactivate(bool removedFromHierarchy, bool screenSystemDisabling)
@@ -147,6 +159,10 @@ namespace CustomAvatar.UI
             Destroy(_tableData);
             _tableView.SetDataSource(this, true);
             _tableView.didSelectCellWithIdxEvent += OnAvatarClicked;
+
+            // the view is parsed again by hot reload
+            _searchInput.SetText(_searchText);
+            _searchInput.onValueChanged.AddListener(OnSearchTextChanged);
         }
 
         private AvatarListTableCell CreateTableCellPrefab()
@@ -165,15 +181,15 @@ namespace CustomAvatar.UI
 
         private async void OnAvatarClicked(TableView table, int row)
         {
-            await _avatarManager.SwitchToAvatarAsync(avatars[row].fileName, _mirrorViewController);
+            await _avatarManager.SwitchToAvatarAsync(_visibleAvatars[row].fileName, _mirrorViewController);
         }
 
         private void OnAvatarChanged(SpawnedAvatar avatar)
         {
-            int index = UpdateSelectedRow();
-            AvatarListItem selectedItem = avatars[index];
+            UpdateSelectedRow();
+            AvatarListItem selectedItem = GetCurrentAvatar();
 
-            if (_avatarManager.TryGetCachedAvatarInfo(selectedItem.fileName, out AvatarInfo avatarInfo))
+            if (selectedItem != null && _avatarManager.TryGetCachedAvatarInfo(selectedItem.fileName, out AvatarInfo avatarInfo))
             {
                 selectedItem.SetLoadedInfo(avatarInfo, _blankAvatarSprite);
             }
@@ -194,7 +210,7 @@ namespace CustomAvatar.UI
                     avatar = avatars[index];
                     avatar.isLoaded = false;
 
-                    if (_tableView._selectedCellIdxs.Contains(index))
+                    if (avatar == GetCurrentAvatar())
                     {
                         await SwitchToAvatarAsync(avatar);
                     }
@@ -334,25 +350,69 @@ namespace CustomAvatar.UI
                 return string.Compare(a.name, b.name, StringComparison.CurrentCulture);
             });
 
+            UpdateVisibleAvatars();
             _tableView.ReloadDataKeepingPosition();
         }
 
-        private int UpdateSelectedRow()
+        private void OnSearchTextChanged(InputFieldView inputField)
         {
-            int index = avatars.FindIndex(a => a.fileName == _avatarManager.currentAvatarFileName);
+            _searchText = inputField.text.Trim();
+            UpdateVisibleAvatars();
 
-            if (index < 0)
+            _tableView.ReloadData();
+            _tableView.ScrollToCellWithIdx(_searchText.Length > 0 ? 0 : Mathf.Max(0, GetCurrentAvatarRow()), TableView.ScrollPositionType.Center, false);
+        }
+
+        private void UpdateVisibleAvatars()
+        {
+            _visibleAvatars.Clear();
+            _visibleAvatars.AddRange(avatars.Where(MatchesSearch));
+
+            // rows may have moved, so the selection has to follow the current avatar
+            int row = GetCurrentAvatarRow();
+            _tableView._selectedCellIdxs.Clear();
+
+            if (row >= 0)
             {
-                index = 0;
+                _tableView._selectedCellIdxs.Add(row);
             }
+        }
 
-            if (!_tableView._selectedCellIdxs.Contains(index))
+        private bool MatchesSearch(AvatarListItem avatar)
+        {
+            // always keep "No Avatar"
+            return _searchText.Length == 0 || string.IsNullOrEmpty(avatar.fileName) || Contains(avatar.name) || Contains(avatar.author) || Contains(Path.GetFileNameWithoutExtension(avatar.fileName));
+
+            bool Contains(string text) => text?.IndexOf(_searchText, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Gets the row of the current avatar, or -1 if the search hides it.
+        /// </summary>
+        private int GetCurrentAvatarRow()
+        {
+            AvatarListItem current = GetCurrentAvatar();
+            return current != null ? _visibleAvatars.IndexOf(current) : -1;
+        }
+
+        private AvatarListItem GetCurrentAvatar()
+        {
+            return avatars.Find(a => a.fileName == _avatarManager.currentAvatarFileName) ?? avatars.FirstOrDefault();
+        }
+
+        private void UpdateSelectedRow()
+        {
+            int row = GetCurrentAvatarRow();
+
+            if (row < 0)
             {
-                _tableView.SelectCellWithIdx(index);
-                _tableView.ScrollToCellWithIdx(index, TableView.ScrollPositionType.Center, false);
+                _tableView.ClearSelection();
             }
-
-            return index;
+            else if (!_tableView._selectedCellIdxs.Contains(row))
+            {
+                _tableView.SelectCellWithIdx(row);
+                _tableView.ScrollToCellWithIdx(row, TableView.ScrollPositionType.Center, false);
+            }
         }
 
         public float CellSize(int idx)
@@ -362,7 +422,7 @@ namespace CustomAvatar.UI
 
         public int NumberOfCells()
         {
-            return avatars.Count;
+            return _visibleAvatars.Count;
         }
 
         public TableCell CellForIdx(TableView tableView, int idx)
@@ -375,7 +435,7 @@ namespace CustomAvatar.UI
                 tableCell.reuseIdentifier = kTableCellReuseIdentifier;
             }
 
-            tableCell.listItem = avatars[idx];
+            tableCell.listItem = _visibleAvatars[idx];
 
             return tableCell;
         }
