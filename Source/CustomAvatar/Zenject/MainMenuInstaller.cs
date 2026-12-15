@@ -48,6 +48,8 @@ namespace CustomAvatar.Zenject
 
             Container.Bind<ArmSpanMeasurer>().FromNewComponentOn(settingsViewController.gameObject).AsSingle();
 
+            Container.Bind(typeof(ILateTickable)).To<MenuScreensManager>().AsSingle().NonLazy();
+
             Container.Bind(typeof(IInitializable), typeof(IDisposable)).To<MenuEnvironmentEventManager>().AsSingle().NonLazy();
 
             Container.Bind(typeof(IInitializable), typeof(IDisposable)).To<AvatarMenuFlowCoordinator>().FromNewComponentOnNewGameObject().AsSingle();
