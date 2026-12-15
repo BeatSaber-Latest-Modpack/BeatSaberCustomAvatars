@@ -86,17 +86,54 @@ namespace CustomAvatar.Rendering
             UpdateMirrorRenderSettings(_settings.mirror.renderScale, antiAliasingLevel);
         }
 
-        private class AutoResizeMirror : EnvironmentObject
+        /// <summary>
+        /// Keeps the mirror on the floor and as large as the menu's screens, which can be moved and scaled (e.g. by SmallMenu).
+        /// </summary>
+        private class AutoResizeMirror : MonoBehaviour
         {
-            protected override void UpdateOffset()
-            {
-                float floorOffset = playerAvatarManager.GetFloorOffset();
-                float scale = transform.localPosition.z / 2.6f; // screen system scale
-                float width = 2.5f + scale;
-                float height = 2f + 0.5f * scale - floorOffset;
+            // in units of the top screen, which is 160 wide and 14 high; the back button on its left has to stay clickable
+            private const float kWidth = 139.3f;
+            private const float kTop = 5.2f;
 
-                transform.localPosition = new Vector3(transform.localPosition.x, floorOffset + height / 2, transform.localPosition.z);
-                transform.localScale = new Vector3(width / 10, 1, height / 10);
+            private PlayerAvatarManager _playerAvatarManager;
+            private Transform _topScreen;
+
+            [Inject]
+            protected void Construct(PlayerAvatarManager playerAvatarManager, HierarchyManager hierarchyManager)
+            {
+                _playerAvatarManager = playerAvatarManager;
+                _topScreen = hierarchyManager.GetComponent<ScreenSystem>().topScreen.transform;
+            }
+
+            protected void OnEnable()
+            {
+                // not injected yet the first time
+                if (_topScreen)
+                {
+                    UpdateSize();
+                }
+            }
+
+            protected void Start()
+            {
+                UpdateSize();
+            }
+
+            protected void LateUpdate()
+            {
+                UpdateSize();
+            }
+
+            private void UpdateSize()
+            {
+                Vector3 position = _topScreen.position;
+                float scale = _topScreen.lossyScale.x;
+                float bottom = _playerAvatarManager.GetFloorOffset();
+                float height = Mathf.Max(0.01f, position.y + kTop * scale - bottom);
+
+                // plane is 10 m in size at scale 1, width is x and height is z
+                transform.position = new Vector3(position.x, bottom + height / 2, position.z);
+                transform.localScale = new Vector3(kWidth * scale / 10, 1, height / 10);
             }
         }
     }
