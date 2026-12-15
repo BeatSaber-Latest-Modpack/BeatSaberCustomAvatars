@@ -71,7 +71,8 @@ namespace CustomAvatar.Rendering
 
         private void UpdateMirrorRenderSettings(float scale, int antiAliasingLevel)
         {
-            _mirror.renderScale = scale * _settingsManager.settings.quality.vrResolutionScale;
+            _mirror.renderScale = scale;
+            _mirror.desktopResolutionScale = _settingsManager.settings.quality.vrResolutionScale;
             _mirror.antiAliasing = antiAliasingLevel;
         }
 

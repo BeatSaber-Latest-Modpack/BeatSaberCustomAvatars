@@ -62,13 +62,9 @@
 			{
 				UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 
-				#if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED) || defined(UNITY_SINGLE_PASS_STEREO)
-				uint eye = unity_StereoEyeIndex;
-				#else
-				uint eye = 0; // cameras that aren't stereo (desktop cameras) show the left eye's reflection
-				#endif
-
-				eye = _ReflectionStereo > 0.5 ? eye : 0;
+				// URP also sets unity_StereoEyeIndex for each eye with multi-pass rendering. The mod resets it to 0 for every other
+				// camera, so desktop cameras show the left eye's reflection.
+				uint eye = _ReflectionStereo > 0.5 ? unity_StereoEyeIndex : 0;
 
 				float4 clipPos = mul(eye == 1 ? _ReflectionMatrixRight : _ReflectionMatrixLeft, float4(i.worldPos, 1));
 				float2 uv = saturate(clipPos.xy / clipPos.w * 0.5 + 0.5);

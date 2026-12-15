@@ -25,6 +25,7 @@ using CustomAvatar.Utilities;
 using JetBrains.Annotations;
 using SiraUtil.Tools.FPFC;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
@@ -57,6 +58,7 @@ namespace CustomAvatar.Rendering
         private static readonly int kMatrixLeftPropertyId = Shader.PropertyToID("_ReflectionMatrixLeft");
         private static readonly int kMatrixRightPropertyId = Shader.PropertyToID("_ReflectionMatrixRight");
         private static readonly int kStereoPropertyId = Shader.PropertyToID("_ReflectionStereo");
+        private static readonly int kStereoEyeIndexPropertyId = Shader.PropertyToID("unity_StereoEyeIndex");
         private static readonly int[] kValidAntiAliasingValues = { 1, 2, 4, 8 };
 
         private AssetLoader _assetLoader;
@@ -65,6 +67,8 @@ namespace CustomAvatar.Rendering
         private IFPFCSettings _fpfcSettings;
         private ILogger<StereoMirrorRenderer> _logger;
         private bool? _lastStereoEnabled;
+        private int _lastEyeHeight;
+        private CommandBuffer _resetEyeIndexCommandBuffer;
 
         private Renderer _renderer;
         private Bounds _localBounds;
@@ -76,6 +80,11 @@ namespace CustomAvatar.Rendering
         private readonly Vector3[] _corners = new Vector3[4];
 
         public float renderScale { get; set; } = 1;
+
+        /// <summary>
+        /// The game's resolution scale. Only used on the desktop, the size of the eye textures already includes it.
+        /// </summary>
+        public float desktopResolutionScale { get; set; } = 1;
 
         public int antiAliasing
         {
@@ -104,6 +113,8 @@ namespace CustomAvatar.Rendering
 
         protected void OnEnable()
         {
+            _resetEyeIndexCommandBuffer ??= CreateResetEyeIndexCommandBuffer();
+
             Application.onBeforeRender += OnBeforeRender;
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
             RenderPipelineManager.endCameraRendering += OnEndCameraRendering;
@@ -145,6 +156,9 @@ namespace CustomAvatar.Rendering
             {
                 Destroy(_material);
             }
+
+            _resetEyeIndexCommandBuffer?.Release();
+            _resetEyeIndexCommandBuffer = null;
         }
 
         private void OnBeforeRender()
@@ -169,6 +183,9 @@ namespace CustomAvatar.Rendering
         // The reflection is shared by all cameras, so hide the mirror itself from those that shouldn't show it
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
+            // With multi-pass rendering, URP sets this for each eye but leaves the last one set for the desktop cameras that render after
+            context.ExecuteCommandBuffer(_resetEyeIndexCommandBuffer);
+
             if (!_renderer || _settings.mirror.renderInExternalCameras)
             {
                 return;
@@ -184,6 +201,13 @@ namespace CustomAvatar.Rendering
             {
                 _renderer.forceRenderingOff = false;
             }
+        }
+
+        private static CommandBuffer CreateResetEyeIndexCommandBuffer()
+        {
+            CommandBuffer commandBuffer = new() { name = "Reset Stereo Eye Index" };
+            commandBuffer.SetGlobalVector(kStereoEyeIndexPropertyId, Vector4.zero);
+            return commandBuffer;
         }
 
         private void ReleaseRenderTexture()
@@ -221,12 +245,15 @@ namespace CustomAvatar.Rendering
 
             // In FPFC the view is the desktop one, from the camera itself. XR can still be running then, but its eye poses come
             // from the headset rather than the FPFC camera, and an eye offset would show as parallax on the desktop.
-            bool stereoEnabled = camera.stereoEnabled && !_fpfcSettings.Enabled && XRSettings.stereoRenderingMode != XRSettings.StereoRenderingMode.MultiPass;
+            // This has to include multi-pass rendering, which can be turned on in AssetBundleLoadingTools' settings.
+            bool stereoEnabled = XRSystem.displayActive && !_fpfcSettings.Enabled;
+            int eyeHeight = stereoEnabled && XRSettings.eyeTextureHeight > 0 ? XRSettings.eyeTextureHeight : camera.pixelHeight;
 
-            if (_lastStereoEnabled != stereoEnabled)
+            if (_lastStereoEnabled != stereoEnabled || _lastEyeHeight != eyeHeight)
             {
-                _logger.LogInformation($"Rendering the mirror for '{camera.name}' in {(stereoEnabled ? "stereo" : "mono")}");
+                _logger.LogInformation($"Rendering the mirror for '{camera.name}' in {(stereoEnabled ? $"stereo ({XRSettings.stereoRenderingMode})" : "mono")} with a view height of {eyeHeight} px");
                 _lastStereoEnabled = stereoEnabled;
+                _lastEyeHeight = eyeHeight;
             }
 
             // eyes are placed from the camera's own transform (the center eye), so they always match where it is rendering from
@@ -253,11 +280,11 @@ namespace CustomAvatar.Rendering
             Matrix4x4 rightProjection = CalculateMirrorProjection(rightView, nearClipPlane, camera.farClipPlane, out _, out _);
 
             // match the eye's pixel density over the part of the view the mirror covers
-            int eyeHeight = stereoEnabled && XRSettings.eyeTextureHeight > 0 ? XRSettings.eyeTextureHeight : camera.pixelHeight;
+            float scale = stereoEnabled ? renderScale : renderScale * desktopResolutionScale;
             float viewHeight = 2 * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
             float relativeHeight = Mathf.Min(frustumHeight / viewHeight, kMaxRelativeResolution);
             int maxWidth = stereoEnabled ? SystemInfo.maxTextureSize / 2 : SystemInfo.maxTextureSize;
-            int renderHeight = Mathf.Clamp(Mathf.RoundToInt(eyeHeight * relativeHeight * renderScale), 0, SystemInfo.maxTextureSize);
+            int renderHeight = Mathf.Clamp(Mathf.RoundToInt(eyeHeight * relativeHeight * scale), 0, SystemInfo.maxTextureSize);
             int renderWidth = Mathf.Clamp(Mathf.RoundToInt(renderHeight * frustumWidth / frustumHeight), 0, maxWidth);
 
             if (renderWidth <= 0 || renderHeight <= 0)
